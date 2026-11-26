@@ -328,8 +328,9 @@ class ManyToManyField extends Field implements EagerLoadingFieldInterface, Previ
         if (
             $draftChanges === null &&
             // Applying a draft, or updating an element from its nested derivative copy, carries the stored selection.
-            $element->duplicateOf &&
-            self::isWorkingCopy($element->duplicateOf) &&
+            // Only the working copy's own canonical element qualifies, so duplicating someone's draft into a new
+            // element can't apply their signed selection to it.
+            $this->_isUpdatingFromWorkingCopy($element) &&
             $element->isFieldDirty($this->handle)
         ) {
             if (!$this->prepareDraftApplication($element->duplicateOf)) {
@@ -337,6 +338,10 @@ class ManyToManyField extends Field implements EagerLoadingFieldInterface, Previ
             }
 
             $draftChanges = $service->getDraftApplicationChanges($this, $element);
+        }
+
+        if ($draftChanges !== null && $element->duplicateOf && !$this->_isUpdatingFromWorkingCopy($element)) {
+            $draftChanges = null;
         }
 
         if ($draftChanges !== null) {
@@ -814,6 +819,17 @@ class ManyToManyField extends Field implements EagerLoadingFieldInterface, Previ
             'showInGrid' => $showInGrid,
             'showCardsInGrid' => $showInGrid,
         ];
+    }
+
+    private function _isUpdatingFromWorkingCopy(ElementInterface $element): bool
+    {
+        $workingCopy = $element->duplicateOf;
+
+        return $workingCopy !== null &&
+            self::isWorkingCopy($workingCopy) &&
+            $element->updatingFromDerivative &&
+            $element->id !== null &&
+            $workingCopy->getCanonicalId() === $element->id;
     }
 
     private function _selectionIsValid(ElementInterface $element, array $selection): bool
