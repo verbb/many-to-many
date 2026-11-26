@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased
+
+### Fixed
+- Fixed a fatal error on Craft 5.0–5.8 caused by the view mode setting added in 4.0.8.
+
 ## 4.0.9 - 2026-10-22
 
 ### Changed

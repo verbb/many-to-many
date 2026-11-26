@@ -38,6 +38,12 @@ class ManyToManyField extends Field implements EagerLoadingFieldInterface, Previ
     private const AUTHORIZATION_PURPOSE = 'manytomany.draft-selection';
     private const AUTHORIZATION_VERSION = 1;
 
+    // Craft only defines `BaseRelationField::VIEW_MODE_*` from 5.9, so the field declares its stored values itself.
+    private const VIEW_MODE_LIST = 'list';
+    private const VIEW_MODE_LIST_INLINE = 'list-inline';
+    private const VIEW_MODE_CARDS = 'cards';
+    private const VIEW_MODE_CARDS_GRID = 'cards-grid';
+
 
     // Static Methods
     // =========================================================================
@@ -116,7 +122,7 @@ class ManyToManyField extends Field implements EagerLoadingFieldInterface, Previ
     public ?string $singleField = null;
     public ?string $selectionLabel = null;
     public ?int $maxRelations = null;
-    public string $viewMode = BaseRelationField::VIEW_MODE_LIST;
+    public string $viewMode = self::VIEW_MODE_LIST;
 
     private ?WeakMap $_submittedSelections = null;
     private ?WeakMap $_preparedChanges = null;
@@ -324,6 +330,7 @@ class ManyToManyField extends Field implements EagerLoadingFieldInterface, Previ
         if ($draftChanges !== null) {
             $this->_preparedChanges ??= new WeakMap();
             $this->_preparedChanges[$element] = $draftChanges;
+
             return true;
         }
 
@@ -519,10 +526,10 @@ class ManyToManyField extends Field implements EagerLoadingFieldInterface, Previ
             'entryTypes' => $entryTypeOptions,
             'fields' => $fields,
             'viewModes' => [
-                BaseRelationField::VIEW_MODE_LIST => Craft::t('app', 'List'),
-                BaseRelationField::VIEW_MODE_LIST_INLINE => Craft::t('app', 'Inline list'),
-                BaseRelationField::VIEW_MODE_CARDS => Craft::t('app', 'Cards'),
-                BaseRelationField::VIEW_MODE_CARDS_GRID => Craft::t('app', 'Card grid'),
+                self::VIEW_MODE_LIST => Craft::t('app', 'List'),
+                self::VIEW_MODE_LIST_INLINE => Craft::t('app', 'Inline list'),
+                self::VIEW_MODE_CARDS => Craft::t('app', 'Cards'),
+                self::VIEW_MODE_CARDS_GRID => Craft::t('app', 'Card grid'),
             ],
         ]);
     }
@@ -616,10 +623,10 @@ class ManyToManyField extends Field implements EagerLoadingFieldInterface, Previ
         $rules[] = [['entryTypes'], 'validateEntryTypes'];
         $rules[] = [['maxRelations'], 'number', 'integerOnly' => true, 'min' => 1, 'skipOnEmpty' => true];
         $rules[] = [['viewMode'], 'in', 'range' => [
-            BaseRelationField::VIEW_MODE_LIST,
-            BaseRelationField::VIEW_MODE_LIST_INLINE,
-            BaseRelationField::VIEW_MODE_CARDS,
-            BaseRelationField::VIEW_MODE_CARDS_GRID,
+            self::VIEW_MODE_LIST,
+            self::VIEW_MODE_LIST_INLINE,
+            self::VIEW_MODE_CARDS,
+            self::VIEW_MODE_CARDS_GRID,
         ]];
 
         return $rules;
@@ -687,7 +694,7 @@ class ManyToManyField extends Field implements EagerLoadingFieldInterface, Previ
             'criteria' => empty($criteria) ? null : $criteria,
             'selectionLabel' => $this->selectionLabel ? Craft::t('site', $this->selectionLabel) : $adapter->defaultSelectionLabel(),
             'maxRelations' => $this->maxRelations,
-            'viewMode' => $inline ? BaseRelationField::VIEW_MODE_LIST_INLINE : $this->viewMode,
+            'viewModeSettings' => $this->_viewModeSettings($inline ? self::VIEW_MODE_LIST_INLINE : $this->viewMode),
         ]);
     }
 
@@ -778,10 +785,30 @@ class ManyToManyField extends Field implements EagerLoadingFieldInterface, Previ
         ];
     }
 
+    private function _viewModeSettings(string $viewMode): array
+    {
+        if (version_compare(Craft::$app->getVersion(), '5.9.0', '>=')) {
+            return ['viewMode' => $viewMode];
+        }
+
+        // Before Craft 5.9, the element select input only knew `list` and `cards`, with separate flags
+        // for inline chips and the card grid. Passing both flags keeps each stored view mode intact.
+        $isCards = in_array($viewMode, [self::VIEW_MODE_CARDS, self::VIEW_MODE_CARDS_GRID], true);
+        $showInGrid = $viewMode === self::VIEW_MODE_CARDS_GRID;
+
+        return [
+            'viewMode' => $isCards ? self::VIEW_MODE_CARDS : self::VIEW_MODE_LIST,
+            'inline' => $viewMode === self::VIEW_MODE_LIST_INLINE,
+            'showInGrid' => $showInGrid,
+            'showCardsInGrid' => $showInGrid,
+        ];
+    }
+
     private function _selectionIsValid(ElementInterface $element, array $selection): bool
     {
         if (!$selection['valid']) {
             $element->addError($this->handle, Craft::t('manytomany', 'One or more selected elements are invalid.'));
+
             return false;
         }
 
@@ -789,6 +816,7 @@ class ManyToManyField extends Field implements EagerLoadingFieldInterface, Previ
             $element->addError($this->handle, Craft::t('manytomany', 'Select no more than {limit, number} {limit, plural, one{element} other{elements}}.', [
                 'limit' => $this->maxRelations,
             ]));
+
             return false;
         }
 
@@ -863,6 +891,7 @@ class ManyToManyField extends Field implements EagerLoadingFieldInterface, Previ
 
             if ($sourceId === false) {
                 $valid = false;
+
                 continue;
             }
 

@@ -15,8 +15,7 @@
         elements: value,
         limit: maxRelations,
         sortable: false,
-        viewMode: viewMode,
-    }) }}
+    }|merge(viewModeSettings)) }}
 </div>
 
 {% set jsSettings = {
