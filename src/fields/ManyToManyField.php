@@ -73,6 +73,16 @@ class ManyToManyField extends Field implements EagerLoadingFieldInterface, Previ
         return sprintf('%s[]', ElementInterface::class);
     }
 
+    /**
+     * Whether an element is a working copy whose selection is stored until it's applied, rather than written to
+     * the source elements straight away. That covers drafts (including unpublished ones) and the derivative copies
+     * Craft makes of nested elements while their owner is a draft.
+     */
+    public static function isWorkingCopy(ElementInterface $element): bool
+    {
+        return $element->getIsDraft() || ($element->getIsDerivative() && !$element->getIsRevision());
+    }
+
     public static function queryCondition(
         array $instances,
         mixed $value,
@@ -151,7 +161,7 @@ class ManyToManyField extends Field implements EagerLoadingFieldInterface, Previ
 
         $authorization = null;
 
-        if ($element?->getIsDraft() && is_array($value) && array_key_exists('ids', $value)) {
+        if ($element && self::isWorkingCopy($element) && is_array($value) && array_key_exists('ids', $value)) {
             $sourceIdsValid = true;
             $sourceIds = $this->_normalizeSourceIds($value['ids'], $sourceIdsValid);
             $token = is_string($value['authorization'] ?? null) ? $value['authorization'] : null;
@@ -182,7 +192,7 @@ class ManyToManyField extends Field implements EagerLoadingFieldInterface, Previ
 
         // Drafts and revisions retain their own selection in element content. Canonical values continue to
         // reflect the live inverse relations so changes made from either side never leave a stale public value.
-        if (($element->getIsDraft() || $element->getIsRevision()) && is_array($value)) {
+        if ((self::isWorkingCopy($element) || $element->getIsRevision()) && is_array($value)) {
             return $adapter->findElements($this->_normalizeSourceIds($value), $element, $sourceValue);
         }
 
@@ -249,7 +259,7 @@ class ManyToManyField extends Field implements EagerLoadingFieldInterface, Previ
     {
         $ids = $this->serializeValue($value, $element);
 
-        if (!$element->getIsDraft()) {
+        if (!self::isWorkingCopy($element)) {
             return $ids;
         }
 
@@ -278,7 +288,7 @@ class ManyToManyField extends Field implements EagerLoadingFieldInterface, Previ
             return false;
         }
 
-        if ($element->getIsDraft()) {
+        if (self::isWorkingCopy($element)) {
             $selection = $this->_submittedSelections[$element] ?? null;
 
             if ($selection === null) {
@@ -317,7 +327,9 @@ class ManyToManyField extends Field implements EagerLoadingFieldInterface, Previ
 
         if (
             $draftChanges === null &&
-            $element->duplicateOf?->getIsDraft() &&
+            // Applying a draft, or updating an element from its nested derivative copy, carries the stored selection.
+            $element->duplicateOf &&
+            self::isWorkingCopy($element->duplicateOf) &&
             $element->isFieldDirty($this->handle)
         ) {
             if (!$this->prepareDraftApplication($element->duplicateOf)) {
@@ -676,7 +688,7 @@ class ManyToManyField extends Field implements EagerLoadingFieldInterface, Previ
 
         if (
             $this->singleField &&
-            !$element->getIsDraft() &&
+            !self::isWorkingCopy($element) &&
             !$element->getIsRevision() &&
             !$element->isFieldDirty($this->handle)
         ) {
@@ -849,7 +861,7 @@ class ManyToManyField extends Field implements EagerLoadingFieldInterface, Previ
 
     private function _hiddenExistingElements(ElementInterface $element, RelationSourceInterface $adapter, string $sourceValue): array
     {
-        if ($element->getIsDraft() || $element->getIsRevision()) {
+        if (self::isWorkingCopy($element) || $element->getIsRevision()) {
             $value = $element->getFieldValue($this->handle);
             $value = $value instanceof ElementCollection ? $value->all() : $value;
             $existingElements = is_array($value) ? $value : [];

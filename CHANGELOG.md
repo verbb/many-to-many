@@ -3,6 +3,7 @@
 ## Unreleased
 
 ### Fixed
+- Fixed Many to Many changes made to nested entries while editing their owner’s draft being lost when the draft was applied.
 - Fixed a fatal error on Craft 5.0–5.8 caused by the view mode setting added in 4.0.8.
 
 ## 4.0.9 - 2026-10-22

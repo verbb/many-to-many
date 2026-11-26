@@ -12,7 +12,6 @@ use craft\elements\Entry;
 use craft\elements\User;
 use craft\errors\InvalidElementException;
 use craft\fields\BaseRelationField;
-use craft\helpers\ElementHelper;
 
 class Service extends Component
 {
@@ -46,14 +45,16 @@ class Service extends Component
             $associatedField->getIsTranslatable(null)
         ) {
             $element->addError($fieldType->handle, Craft::t('manytomany', 'This relationship field is not configured correctly.'));
+
             return null;
         }
 
-        $relationshipOwner = $element->getIsDraft() ? $element->getCanonical() : $element;
+        $relationshipOwner = ManyToManyField::isWorkingCopy($element) ? $element->getCanonical() : $element;
         $desiredElements = $this->_indexElements($adapter->findElements($desiredIds, $element, $sourceValue));
 
         if (count($desiredElements) !== count($desiredIds)) {
             $element->addError($fieldType->handle, Craft::t('manytomany', 'One or more selected elements are invalid.'));
+
             return null;
         }
 
@@ -71,6 +72,7 @@ class Service extends Component
             foreach ($desiredElements as $sourceId => $desiredElement) {
                 if (!isset($currentElements[$sourceId]) && !isset($allowedEntryTypeIds[$desiredElement->typeId])) {
                     $element->addError($fieldType->handle, Craft::t('manytomany', 'One or more selected entry types are not allowed.'));
+
                     return null;
                 }
             }
@@ -88,6 +90,7 @@ class Service extends Component
 
         if (!$user) {
             $element->addError($fieldType->handle, Craft::t('manytomany', 'You are not authorized to update the selected elements.'));
+
             return null;
         }
 
@@ -109,11 +112,13 @@ class Service extends Component
 
             if (!$field instanceof BaseRelationField || $field::elementType() !== $targetElementType || $field->getIsTranslatable($sourceElement)) {
                 $element->addError($fieldType->handle, Craft::t('manytomany', 'One or more selected elements cannot store this relationship.'));
+
                 return null;
             }
 
             if (!$elements->canView($sourceElement, $user) || !$elements->canSave($sourceElement, $user)) {
                 $element->addError($fieldType->handle, Craft::t('manytomany', 'You are not authorized to update the selected elements.'));
+
                 return null;
             }
 
@@ -141,7 +146,7 @@ class Service extends Component
 
     public function saveRelationship(ElementInterface $element, array $changes): void
     {
-        if (ElementHelper::isDraftOrRevision($element) || empty($changes)) {
+        if (ManyToManyField::isWorkingCopy($element) || $element->getIsRevision() || empty($changes)) {
             return;
         }
 
@@ -202,7 +207,7 @@ class Service extends Component
 
     private function _draftApplicationKey(ManyToManyField $fieldType, ElementInterface $element): string
     {
-        $draft = $element->duplicateOf?->getIsDraft() ? $element->duplicateOf : $element;
+        $draft = $element->duplicateOf && ManyToManyField::isWorkingCopy($element->duplicateOf) ? $element->duplicateOf : $element;
 
         return implode(':', [
             $draft->uid ?? $draft->id ?? '',
