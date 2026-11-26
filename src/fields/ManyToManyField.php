@@ -611,6 +611,15 @@ class ManyToManyField extends Field implements EagerLoadingFieldInterface, Previ
             'args' => $arguments::getArguments(),
             'resolve' => function($source, $arguments, $context, $resolveInfo) use ($resolver) {
                 $target = $source->{$this->handle};
+                $target = $target instanceof ElementCollection ? $target->all() : (array)$target;
+
+                // Authenticated schemas only return elements their user can view, as Craft's relation fields do.
+                $schemaUser = method_exists(GqlHelper::class, 'getSchemaUser') ? GqlHelper::getSchemaUser() : null;
+
+                if ($schemaUser) {
+                    $elements = Craft::$app->getElements();
+                    $target = array_values(array_filter($target, fn(ElementInterface $element) => $elements->canView($element, $schemaUser)));
+                }
 
                 if (empty($arguments)) {
                     return $target;

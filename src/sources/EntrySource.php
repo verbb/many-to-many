@@ -74,7 +74,18 @@ class EntrySource extends AbstractRelationSource
 
         $section = Craft::$app->getEntries()->getSectionByUid($sourceValue);
 
-        return $section ? ['sectionId' => [$section->id]] : null;
+        if (!$section) {
+            return null;
+        }
+
+        $conditions = ['sectionId' => [$section->id]];
+
+        // Limit authenticated queries to elements the user can view, matching Craft's own field.
+        if (method_exists(Gql::class, 'getSchemaUser') && Gql::getSchemaUser()) {
+            $conditions['editable'] = true;
+        }
+
+        return $conditions;
     }
 
     public function gqlInterface(): string
