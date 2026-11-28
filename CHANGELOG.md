@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 4.0.10 - 2026-11-29
 
 ### Fixed
 - Fixed a low-severity improper authorization vulnerability.
