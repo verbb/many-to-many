@@ -47,5 +47,8 @@
         "handle": "manytomany",
         "changelogUrl": "https://raw.githubusercontent.com/verbb/many-to-many/craft-5/CHANGELOG.md",
         "class": "verbb\\manytomany\\ManyToMany"
+    },
+    "config": {
+        "sort-packages": true
     }
 }
