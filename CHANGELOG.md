@@ -24,17 +24,19 @@
 - When a related element can’t be saved, the error now appears on the Many to Many field instead of the related element.
 - Changes made from the Many to Many side now respect the visibility and editable conditions set for people on the associated field in its field layout. If you hide or lock that field for some people and expect them to manage the relationship from the Many to Many side instead, they’ll now see a permission error. Conditions based on the element are still ignored.
 
-### Fixed
-- Fixed a low-severity improper authorization vulnerability.
-- Fixed a low-severity information disclosure vulnerability.
-- Fixed Many to Many changes made to nested entries while editing their owner’s draft being lost when the draft was applied.
-- Fixed a fatal error on Craft 5.0–5.8 caused by the view mode setting added in 4.0.8.
-
 ### Deprecated
 - Deprecated `verbb\manytomany\services\Service`. Use `verbb\manytomany\services\Relations` through `ManyToMany::$plugin->getRelations()` instead.
 - Deprecated `ManyToMany::$plugin->getService()`. Use `getRelations()` instead.
 - Deprecated `verbb\manytomany\sources\RelationSources`. Use `ManyToMany::$plugin->getRelationSources()` instead.
 - Deprecated `verbb\manytomany\sources\RelationSourceInterface` and `verbb\manytomany\sources\AbstractRelationSource`. Use `verbb\manytomany\base\RelationSourceInterface` and `verbb\manytomany\base\RelationSource` instead.
+
+## 4.0.10 - 2026-11-29
+
+### Fixed
+- Fixed a low-severity improper authorization vulnerability.
+- Fixed a low-severity information disclosure vulnerability.
+- Fixed Many to Many changes made to nested entries while editing their owner’s draft being lost when the draft was applied.
+- Fixed a fatal error on Craft 5.0–5.8 caused by the view mode setting added in 4.0.8.
 
 ## 4.0.9 - 2026-10-22
 
