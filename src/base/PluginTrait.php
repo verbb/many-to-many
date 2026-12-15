@@ -2,7 +2,8 @@
 namespace verbb\manytomany\base;
 
 use verbb\manytomany\ManyToMany;
-use verbb\manytomany\services\Service;
+use verbb\manytomany\services\RelationSources;
+use verbb\manytomany\services\Relations;
 
 use verbb\base\LogTrait;
 use verbb\base\helpers\Plugin;
@@ -30,7 +31,10 @@ trait PluginTrait
 
         return [
             'components' => [
-                'service' => Service::class,
+                'relations' => Relations::class,
+                'relationSources' => RelationSources::class,
+                // Deprecated in 4.1.0. Resolves to the relations service so both names share one instance.
+                'service' => static fn() => ManyToMany::$plugin->getRelations(),
             ],
         ];
     }
@@ -39,9 +43,22 @@ trait PluginTrait
     // Public Methods
     // =========================================================================
 
-    public function getService(): Service
+    public function getRelations(): Relations
     {
-        return $this->get('service');
+        return $this->get('relations');
+    }
+
+    public function getRelationSources(): RelationSources
+    {
+        return $this->get('relationSources');
+    }
+
+    /**
+     * @deprecated in 4.1.0. Use `getRelations()` instead.
+     */
+    public function getService(): Relations
+    {
+        return $this->getRelations();
     }
 
 }

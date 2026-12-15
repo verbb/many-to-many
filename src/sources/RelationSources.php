@@ -1,27 +1,30 @@
 <?php
 namespace verbb\manytomany\sources;
 
-use craft\elements\Asset;
-use craft\elements\Category;
-use craft\elements\Entry;
-use craft\elements\User;
+use verbb\manytomany\ManyToMany;
+use verbb\manytomany\base\RelationSourceInterface;
 
+use Craft;
+
+/**
+ * @deprecated in 4.1.0. Use `ManyToMany::$plugin->getRelationSources()` instead.
+ */
 class RelationSources
 {
-    private static ?array $_sources = null;
+    // Static Methods
+    // =========================================================================
 
     public static function all(): array
     {
-        return static::$_sources ??= [
-            Entry::class => new EntrySource(),
-            Category::class => new CategorySource(),
-            User::class => new UserSource(),
-            Asset::class => new AssetSource(),
-        ];
+        Craft::$app->getDeprecator()->log(__METHOD__, '`RelationSources::all()` has been deprecated. Use `ManyToMany::$plugin->getRelationSources()->getAllSources()` instead.');
+
+        return ManyToMany::$plugin->getRelationSources()->getAllSources();
     }
 
     public static function get(string $elementType): ?RelationSourceInterface
     {
-        return static::all()[$elementType] ?? null;
+        Craft::$app->getDeprecator()->log(__METHOD__, '`RelationSources::get()` has been deprecated. Use `ManyToMany::$plugin->getRelationSources()->getSourceByElementType()` instead.');
+
+        return ManyToMany::$plugin->getRelationSources()->getSourceByElementType($elementType);
     }
 }

@@ -2,22 +2,26 @@
 namespace verbb\manytomany\fields;
 
 use verbb\manytomany\ManyToMany;
-use verbb\manytomany\sources\RelationSourceInterface;
-use verbb\manytomany\sources\RelationSources;
+use verbb\manytomany\base\RelationSourceInterface;
+use verbb\manytomany\helpers\DraftAuthorization;
 
 use Craft;
 use craft\base\EagerLoadingFieldInterface;
 use craft\base\ElementInterface;
 use craft\base\Field;
 use craft\base\PreviewableFieldInterface;
+use craft\base\SortableFieldInterface;
+use craft\db\Table;
+use craft\elements\conditions\ElementCondition;
+use craft\elements\conditions\ElementConditionInterface;
 use craft\elements\ElementCollection;
 use craft\elements\Entry;
 use craft\fields\BaseRelationField;
 use craft\helpers\ArrayHelper;
 use craft\helpers\Cp;
+use craft\helpers\ElementHelper;
 use craft\helpers\Gql as GqlHelper;
 use craft\helpers\Html;
-use craft\helpers\Json;
 use craft\helpers\StringHelper;
 use craft\models\Section;
 use craft\services\Gql as GqlService;
@@ -26,23 +30,24 @@ use yii\db\Expression;
 use yii\db\Schema;
 
 use WeakMap;
-use Throwable;
 
 use GraphQL\Type\Definition\Type;
 
-class ManyToManyField extends Field implements EagerLoadingFieldInterface, PreviewableFieldInterface
+class ManyToManyField extends Field implements EagerLoadingFieldInterface, PreviewableFieldInterface, SortableFieldInterface
 {
     // Constants
     // =========================================================================
 
-    private const AUTHORIZATION_PURPOSE = 'manytomany.draft-selection';
-    private const AUTHORIZATION_VERSION = 1;
+    // Clones and resaves report every field as dirty, which would make stale stored IDs look like a value set in
+    // code. No field can have this handle, so it is only ever "dirty" in that every-field state.
+    private const DIRTY_PROBE_HANDLE = '__manytomany-probe';
 
-    // Craft only defines `BaseRelationField::VIEW_MODE_*` from 5.9, so the field declares its stored values itself.
-    private const VIEW_MODE_LIST = 'list';
-    private const VIEW_MODE_LIST_INLINE = 'list-inline';
-    private const VIEW_MODE_CARDS = 'cards';
-    private const VIEW_MODE_CARDS_GRID = 'cards-grid';
+    // Display orders for the related elements. Relations have no order of their own on this side.
+    public const SORT_DEFAULT = 'default';
+    public const SORT_TITLE = 'title';
+    public const SORT_NEWEST = 'newest';
+    public const SORT_OLDEST = 'oldest';
+
 
 
     // Static Methods
@@ -71,6 +76,16 @@ class ManyToManyField extends Field implements EagerLoadingFieldInterface, Previ
     public static function valueType(): string
     {
         return sprintf('%s[]', ElementInterface::class);
+    }
+
+    /**
+     * Whether an element is a working copy whose selection is stored until it's applied, rather than written to
+     * the source elements straight away. That covers drafts (including unpublished ones) and the derivative copies
+     * Craft makes of nested elements while their owner is a draft.
+     */
+    public static function isWorkingCopy(ElementInterface $element): bool
+    {
+        return $element->getIsDraft() || ($element->getIsDerivative() && !$element->getIsRevision());
     }
 
     public static function queryCondition(
@@ -121,10 +136,18 @@ class ManyToManyField extends Field implements EagerLoadingFieldInterface, Previ
     public array $entryTypes = [];
     public ?string $singleField = null;
     public ?string $selectionLabel = null;
+    public ?int $minRelations = null;
     public ?int $maxRelations = null;
-    public string $viewMode = self::VIEW_MODE_LIST;
+    public string $viewMode = BaseRelationField::VIEW_MODE_LIST;
+    public bool $readOnly = false;
+    public bool $allowSelfRelations = false;
+    public bool $showSearchInput = true;
+    public string $sortBy = self::SORT_DEFAULT;
+
+    private array|ElementConditionInterface|null $_selectionCondition = null;
 
     private ?WeakMap $_submittedSelections = null;
+    private ?WeakMap $_programmaticSelections = null;
     private ?WeakMap $_preparedChanges = null;
     private ?WeakMap $_storedAuthorizations = null;
 
@@ -142,6 +165,10 @@ class ManyToManyField extends Field implements EagerLoadingFieldInterface, Previ
 
     public function normalizeValue(mixed $value, ?ElementInterface $element = null): mixed
     {
+        if ($element && is_array($value) && $this->_acceptsProgrammaticValue($element, $value)) {
+            return $this->_normalizeProgrammaticValue($value, $element);
+        }
+
         // Already a list of elements (eager-loaded or set programmatically)
         if (is_array($value) && !array_key_exists('add', $value) && !array_key_exists('delete', $value)) {
             if (empty($value) || reset($value) instanceof ElementInterface) {
@@ -151,15 +178,15 @@ class ManyToManyField extends Field implements EagerLoadingFieldInterface, Previ
 
         $authorization = null;
 
-        if ($element?->getIsDraft() && is_array($value) && array_key_exists('ids', $value)) {
+        if ($element && self::isWorkingCopy($element) && is_array($value) && array_key_exists('ids', $value)) {
             $sourceIdsValid = true;
-            $sourceIds = $this->_normalizeSourceIds($value['ids'], $sourceIdsValid);
+            $sourceIds = $this->normalizeSourceIds($value['ids'], $sourceIdsValid);
             $token = is_string($value['authorization'] ?? null) ? $value['authorization'] : null;
             $keys = array_keys($value);
             sort($keys);
 
             if ($sourceIdsValid && $token !== null && $keys === ['authorization', 'ids']) {
-                $authorization = $this->_validateDraftAuthorization($element, $sourceIds, $token);
+                $authorization = DraftAuthorization::validate($this, $element, $sourceIds, $token);
             }
 
             $this->_storedAuthorizations ??= new WeakMap();
@@ -182,22 +209,74 @@ class ManyToManyField extends Field implements EagerLoadingFieldInterface, Previ
 
         // Drafts and revisions retain their own selection in element content. Canonical values continue to
         // reflect the live inverse relations so changes made from either side never leave a stale public value.
-        if (($element->getIsDraft() || $element->getIsRevision()) && is_array($value)) {
-            return $adapter->findElements($this->_normalizeSourceIds($value), $element, $sourceValue);
+        if ((self::isWorkingCopy($element) || $element->getIsRevision()) && is_array($value)) {
+            return $adapter->findElements($this->normalizeSourceIds($value), $element, $sourceValue);
         }
 
-        return $adapter->findRelatedElements($element, $sourceValue, $fieldId);
+        return $this->_sortElements($adapter->findRelatedElements($element, $sourceValue, $fieldId));
+    }
+
+    public function getSelectionCondition(): ?ElementConditionInterface
+    {
+        if ($this->_selectionCondition !== null && !$this->_selectionCondition instanceof ElementConditionInterface) {
+            $condition = Craft::$app->getConditions()->createCondition($this->_selectionCondition);
+            $this->_selectionCondition = $condition instanceof ElementConditionInterface && $condition->getConditionRules() ? $condition : null;
+        }
+
+        return $this->_selectionCondition;
+    }
+
+    public function setSelectionCondition(mixed $condition): void
+    {
+        if ($condition instanceof ElementConditionInterface && !$condition->getConditionRules()) {
+            $condition = null;
+        }
+
+        // Resolved lazily, as Craft does for relation fields, to avoid recursion while fields are loading.
+        $this->_selectionCondition = $condition ?: null;
+    }
+
+    public function getSettings(): array
+    {
+        $settings = parent::getSettings();
+
+        if ($condition = $this->getSelectionCondition()) {
+            $settings['selectionCondition'] = $condition->getConfig();
+        }
+
+        return $settings;
+    }
+
+    public function getSortOption(): array
+    {
+        $associatedFieldId = $this->singleField ? (int)Craft::$app->getFields()->getFieldByUid($this->singleField)?->id : 0;
+
+        // Sort by the number of canonical source elements relating to each element through the associated field.
+        $count = sprintf(
+            '(SELECT COUNT(*) FROM %s [[mtm_relations]] INNER JOIN %s [[mtm_elements]] ON [[mtm_elements.id]] = [[mtm_relations.sourceId]] WHERE [[mtm_relations.fieldId]] = %d AND [[mtm_relations.targetId]] = [[elements.id]] AND [[mtm_elements.dateDeleted]] IS NULL AND [[mtm_elements.draftId]] IS NULL AND [[mtm_elements.revisionId]] IS NULL)',
+            Table::RELATIONS,
+            Table::ELEMENTS,
+            $associatedFieldId,
+        );
+
+        return [
+            'label' => Craft::t('site', $this->name),
+            // A plain SQL string, which Craft's element index appends the sort direction to.
+            'orderBy' => $count,
+            'attribute' => "field:$this->uid",
+        ];
     }
 
     public function normalizeValueFromRequest(mixed $value, ?ElementInterface $element): mixed
     {
-        if (!$element) {
-            return $this->normalizeValue($value, $element);
+        // Read-only fields display the relationship but never change it from a form submission.
+        if (!$element || $this->readOnly) {
+            return $this->normalizeValue(null, $element);
         }
 
         $valid = is_array($value) || $value === null || $value === '';
         $sourceIdsValid = true;
-        $sourceIds = $this->_normalizeSourceIds(is_array($value) ? ($value['add'] ?? []) : [], $sourceIdsValid);
+        $sourceIds = $this->normalizeSourceIds(is_array($value) ? ($value['add'] ?? []) : [], $sourceIdsValid);
         $sourceValue = $this->source['value'] ?? '';
         $adapter = $this->getSourceAdapter();
         $sourceExists = $adapter !== null && $adapter->sourceExists($sourceValue);
@@ -239,7 +318,7 @@ class ManyToManyField extends Field implements EagerLoadingFieldInterface, Previ
             return [];
         }
 
-        return $this->_normalizeSourceIds(array_map(
+        return $this->normalizeSourceIds(array_map(
             fn(mixed $item) => $item instanceof ElementInterface ? $item->id : $item,
             $value,
         ));
@@ -249,7 +328,7 @@ class ManyToManyField extends Field implements EagerLoadingFieldInterface, Previ
     {
         $ids = $this->serializeValue($value, $element);
 
-        if (!$element->getIsDraft()) {
+        if (!self::isWorkingCopy($element)) {
             return $ids;
         }
 
@@ -278,7 +357,7 @@ class ManyToManyField extends Field implements EagerLoadingFieldInterface, Previ
             return false;
         }
 
-        if ($element->getIsDraft()) {
+        if (self::isWorkingCopy($element)) {
             $selection = $this->_submittedSelections[$element] ?? null;
 
             if ($selection === null) {
@@ -294,7 +373,7 @@ class ManyToManyField extends Field implements EagerLoadingFieldInterface, Previ
             }
 
             $user = Craft::$app->getUser()->getIdentity();
-            $changes = ManyToMany::$plugin->getService()->prepareRelationshipChanges($this, $element, $selection['ids'], $user);
+            $changes = ManyToMany::$plugin->getRelations()->prepareRelationshipChanges($this, $element, $selection['ids'], $user);
 
             if ($changes === null) {
                 return false;
@@ -312,12 +391,15 @@ class ManyToManyField extends Field implements EagerLoadingFieldInterface, Previ
             return true;
         }
 
-        $service = ManyToMany::$plugin->getService();
+        $service = ManyToMany::$plugin->getRelations();
         $draftChanges = $service->getDraftApplicationChanges($this, $element);
 
         if (
             $draftChanges === null &&
-            $element->duplicateOf?->getIsDraft() &&
+            // Applying a draft, or updating an element from its nested derivative copy, carries the stored selection.
+            // Only the working copy's own canonical element qualifies, so duplicating someone's draft into a new
+            // element can't apply their signed selection to it.
+            $this->_isUpdatingFromWorkingCopy($element) &&
             $element->isFieldDirty($this->handle)
         ) {
             if (!$this->prepareDraftApplication($element->duplicateOf)) {
@@ -325,6 +407,10 @@ class ManyToManyField extends Field implements EagerLoadingFieldInterface, Previ
             }
 
             $draftChanges = $service->getDraftApplicationChanges($this, $element);
+        }
+
+        if ($draftChanges !== null && $element->duplicateOf && !$this->_isUpdatingFromWorkingCopy($element)) {
+            $draftChanges = null;
         }
 
         if ($draftChanges !== null) {
@@ -335,9 +421,16 @@ class ManyToManyField extends Field implements EagerLoadingFieldInterface, Previ
         }
 
         $selection = $this->_submittedSelections[$element] ?? null;
+        $trusted = false;
 
         if ($selection !== null) {
             unset($this->_submittedSelections[$element]);
+        } elseif ($element->isFieldDirty($this->handle)) {
+            // A value set with `setFieldValue()` is only normalized when something reads it, so read it now.
+            $element->getFieldValue($this->handle);
+            $selection = $this->_programmaticSelections[$element] ?? null;
+            unset($this->_programmaticSelections[$element]);
+            $trusted = $selection !== null && ManyToMany::$plugin->getRelations()->isTrustedContext();
         }
 
         if ($selection === null) {
@@ -348,7 +441,7 @@ class ManyToManyField extends Field implements EagerLoadingFieldInterface, Previ
             return false;
         }
 
-        $changes = ManyToMany::$plugin->getService()->prepareRelationshipChanges($this, $element, $selection['ids']);
+        $changes = ManyToMany::$plugin->getRelations()->prepareRelationshipChanges($this, $element, $selection['ids'], null, $trusted);
 
         if ($changes === null) {
             return false;
@@ -385,13 +478,13 @@ class ManyToManyField extends Field implements EagerLoadingFieldInterface, Previ
             return $this->_addDraftAuthorizationError($draft);
         }
 
-        $changes = ManyToMany::$plugin->getService()->prepareRelationshipChanges($this, $draft, $ids, $user);
+        $changes = ManyToMany::$plugin->getRelations()->prepareRelationshipChanges($this, $draft, $ids, $user);
 
         if ($changes === null) {
             return false;
         }
 
-        ManyToMany::$plugin->getService()->registerDraftApplication($this, $draft, $changes);
+        ManyToMany::$plugin->getRelations()->registerDraftApplication($this, $draft, $changes);
 
         return true;
     }
@@ -417,7 +510,7 @@ class ManyToManyField extends Field implements EagerLoadingFieldInterface, Previ
 
         $targetElementType = $field instanceof BaseRelationField ? $field::elementType() : null;
 
-        if (!$field instanceof BaseRelationField || !$targetElementType || !RelationSources::get($targetElementType) || $field->getIsTranslatable(null)) {
+        if (!$field instanceof BaseRelationField || !$targetElementType || !ManyToMany::$plugin->getRelationSources()->getSourceByElementType($targetElementType) || $field->getIsTranslatable(null)) {
             $this->addError($attribute, Craft::t('manytomany', 'Select a non-translatable relation field for a supported element type.'));
         }
     }
@@ -462,7 +555,7 @@ class ManyToManyField extends Field implements EagerLoadingFieldInterface, Previ
 
     public function getSourceAdapter(): ?RelationSourceInterface
     {
-        return RelationSources::get($this->sourceElementType);
+        return ManyToMany::$plugin->getRelationSources()->getSourceByElementType($this->sourceElementType);
     }
 
     public function getSettingsHtml(): string
@@ -472,7 +565,7 @@ class ManyToManyField extends Field implements EagerLoadingFieldInterface, Previ
         $sourceTypes = [];
         $sourceTypeOptions = [];
 
-        foreach (RelationSources::all() as $elementType => $adapter) {
+        foreach (ManyToMany::$plugin->getRelationSources()->getAllSources() as $elementType => $adapter) {
             $sourceTypeOptions[$elementType] = $adapter->label();
             $sourceTypes[$elementType] = [
                 'label' => $adapter->label(),
@@ -510,7 +603,7 @@ class ManyToManyField extends Field implements EagerLoadingFieldInterface, Previ
         foreach (Craft::$app->getFields()->getAllFields() as $field) {
             $targetElementType = $field instanceof BaseRelationField ? $field::elementType() : null;
 
-            if ($field instanceof BaseRelationField && $targetElementType && RelationSources::get($targetElementType) && !$field->getIsTranslatable(null)) {
+            if ($field instanceof BaseRelationField && $targetElementType && ManyToMany::$plugin->getRelationSources()->getSourceByElementType($targetElementType) && !$field->getIsTranslatable(null)) {
                 $fields[$field->uid] = sprintf('%s — %s', $field->name, $field::displayName());
             }
         }
@@ -519,17 +612,37 @@ class ManyToManyField extends Field implements EagerLoadingFieldInterface, Previ
             $this->source = ['type' => 'section', 'value' => ''];
         }
 
+        $selectionConditionHtml = null;
+        $sourceElementType = $this->sourceElementType;
+
+        if (class_exists($sourceElementType) && is_subclass_of($sourceElementType, ElementInterface::class)) {
+            $condition = $this->getSelectionCondition() ?? $sourceElementType::createCondition();
+            $condition->mainTag = 'div';
+            $condition->id = 'selection-condition';
+            $condition->name = 'selectionCondition';
+            $condition->forProjectConfig = true;
+            $condition->queryParams[] = 'site';
+            $selectionConditionHtml = $condition->getBuilderHtml();
+        }
+
         return Craft::$app->getView()->renderTemplate('manytomany/field/settings', [
+            'selectionConditionHtml' => $selectionConditionHtml,
+            'sortOptions' => [
+                self::SORT_DEFAULT => Craft::t('manytomany', 'Default'),
+                self::SORT_TITLE => Craft::t('app', 'Title'),
+                self::SORT_NEWEST => Craft::t('manytomany', 'Newest first'),
+                self::SORT_OLDEST => Craft::t('manytomany', 'Oldest first'),
+            ],
             'field' => $this,
             'sourceTypes' => $sourceTypes,
             'sourceTypeOptions' => $sourceTypeOptions,
             'entryTypes' => $entryTypeOptions,
             'fields' => $fields,
             'viewModes' => [
-                self::VIEW_MODE_LIST => Craft::t('app', 'List'),
-                self::VIEW_MODE_LIST_INLINE => Craft::t('app', 'Inline list'),
-                self::VIEW_MODE_CARDS => Craft::t('app', 'Cards'),
-                self::VIEW_MODE_CARDS_GRID => Craft::t('app', 'Card grid'),
+                BaseRelationField::VIEW_MODE_LIST => Craft::t('app', 'List'),
+                BaseRelationField::VIEW_MODE_LIST_INLINE => Craft::t('app', 'Inline list'),
+                BaseRelationField::VIEW_MODE_CARDS => Craft::t('app', 'Cards'),
+                BaseRelationField::VIEW_MODE_CARDS_GRID => Craft::t('app', 'Card grid'),
             ],
         ]);
     }
@@ -540,7 +653,7 @@ class ManyToManyField extends Field implements EagerLoadingFieldInterface, Previ
 
         if ($changes !== null) {
             unset($this->_preparedChanges[$element]);
-            ManyToMany::$plugin->getService()->saveRelationship($element, $changes);
+            ManyToMany::$plugin->getRelations()->saveRelationship($element, $changes, $this);
         }
 
         parent::afterElementSave($element, $isNew);
@@ -566,7 +679,18 @@ class ManyToManyField extends Field implements EagerLoadingFieldInterface, Previ
             return false;
         }
 
-        return $adapter->getEagerLoadingMap($sourceElements, $sourceValue, $fieldId);
+        $map = $adapter->getEagerLoadingMap($sourceElements, $sourceValue, $fieldId);
+
+        if (is_array($map) && !empty($map['map']) && $this->sortBy !== self::SORT_DEFAULT) {
+            // Reorder the mappings so eager-loaded values follow the same display order as lazy ones.
+            $order = array_flip(array_map(
+                fn(ElementInterface $element) => (string)$element->id,
+                $this->_sortElements($map['elementType']::find()->id(array_column($map['map'], 'target'))->siteId($sourceElements[0]->siteId)->status(null)->all()),
+            ));
+            usort($map['map'], fn(array $a, array $b) => ($order[(string)$a['target']] ?? PHP_INT_MAX) <=> ($order[(string)$b['target']] ?? PHP_INT_MAX));
+        }
+
+        return $map;
     }
 
     public function getEagerLoadingGqlConditions(): ?array
@@ -583,7 +707,7 @@ class ManyToManyField extends Field implements EagerLoadingFieldInterface, Previ
 
     public function getContentGqlType(): array
     {
-        $adapter = $this->getSourceAdapter() ?? RelationSources::get(Entry::class);
+        $adapter = $this->getSourceAdapter() ?? ManyToMany::$plugin->getRelationSources()->getSourceByElementType(Entry::class);
         $interface = $adapter->gqlInterface();
         $arguments = $adapter->gqlArguments();
         $resolver = $adapter->gqlResolver();
@@ -594,6 +718,15 @@ class ManyToManyField extends Field implements EagerLoadingFieldInterface, Previ
             'args' => $arguments::getArguments(),
             'resolve' => function($source, $arguments, $context, $resolveInfo) use ($resolver) {
                 $target = $source->{$this->handle};
+                $target = $target instanceof ElementCollection ? $target->all() : (array)$target;
+
+                // Authenticated schemas only return elements their user can view, as Craft's relation fields do.
+                $schemaUser = method_exists(GqlHelper::class, 'getSchemaUser') ? GqlHelper::getSchemaUser() : null;
+
+                if ($schemaUser) {
+                    $elements = Craft::$app->getElements();
+                    $target = array_values(array_filter($target, fn(ElementInterface $element) => $elements->canView($element, $schemaUser)));
+                }
 
                 if (empty($arguments)) {
                     return $target;
@@ -616,17 +749,19 @@ class ManyToManyField extends Field implements EagerLoadingFieldInterface, Previ
     protected function defineRules(): array
     {
         $rules = parent::defineRules();
-        $rules[] = [['sourceElementType'], 'in', 'range' => array_keys(RelationSources::all())];
+        $rules[] = [['sourceElementType'], 'in', 'range' => array_keys(ManyToMany::$plugin->getRelationSources()->getAllSources())];
         $rules[] = [['source'], 'validateSource'];
         $rules[] = [['singleField'], 'validateAssociatedField'];
         $rules[] = [['entryTypes'], 'each', 'rule' => ['string']];
         $rules[] = [['entryTypes'], 'validateEntryTypes'];
-        $rules[] = [['maxRelations'], 'number', 'integerOnly' => true, 'min' => 1, 'skipOnEmpty' => true];
+        $rules[] = [['minRelations', 'maxRelations'], 'number', 'integerOnly' => true, 'min' => 1, 'skipOnEmpty' => true];
+        $rules[] = [['minRelations'], 'compare', 'compareAttribute' => 'maxRelations', 'operator' => '<=', 'type' => 'number', 'when' => fn() => $this->maxRelations !== null];
+        $rules[] = [['sortBy'], 'in', 'range' => [self::SORT_DEFAULT, self::SORT_TITLE, self::SORT_NEWEST, self::SORT_OLDEST]];
         $rules[] = [['viewMode'], 'in', 'range' => [
-            self::VIEW_MODE_LIST,
-            self::VIEW_MODE_LIST_INLINE,
-            self::VIEW_MODE_CARDS,
-            self::VIEW_MODE_CARDS_GRID,
+            BaseRelationField::VIEW_MODE_LIST,
+            BaseRelationField::VIEW_MODE_LIST_INLINE,
+            BaseRelationField::VIEW_MODE_CARDS,
+            BaseRelationField::VIEW_MODE_CARDS_GRID,
         ]];
 
         return $rules;
@@ -676,14 +811,33 @@ class ManyToManyField extends Field implements EagerLoadingFieldInterface, Previ
 
         if (
             $this->singleField &&
-            !$element->getIsDraft() &&
+            !self::isWorkingCopy($element) &&
             !$element->getIsRevision() &&
             !$element->isFieldDirty($this->handle)
         ) {
-            $value = $adapter->findRelatedElements($element, $sourceValue, $singleFieldModel->id, true);
+            $value = $this->_sortElements($adapter->findRelatedElements($element, $sourceValue, $singleFieldModel->id, true));
         }
 
         $value = $this->_viewableElements($value);
+        $condition = $this->getSelectionCondition();
+
+        if ($condition instanceof ElementCondition) {
+            $condition->referenceElement = $element;
+        }
+
+        // An element can't relate to itself unless the field allows it.
+        $disabledElementIds = !$this->allowSelfRelations && $element->id && $element instanceof $this->sourceElementType
+            ? [$element->getCanonicalId()]
+            : [];
+
+        // Like Craft's relation fields, the inline search uses the selector source's own criteria.
+        $searchCriteria = null;
+        $selectorSources = $adapter->selectorSources($sourceValue);
+
+        if ($this->showSearchInput && !$this->readOnly && is_array($selectorSources) && count($selectorSources) === 1) {
+            $selectorSource = ElementHelper::findSource($adapter->elementType(), reset($selectorSources), 'field');
+            $searchCriteria = array_merge($selectorSource['criteria'] ?? [], $criteria) ?: null;
+        }
 
         return $view->renderTemplate('manytomany/field/input', [
             'name' => $this->handle,
@@ -694,7 +848,12 @@ class ManyToManyField extends Field implements EagerLoadingFieldInterface, Previ
             'criteria' => empty($criteria) ? null : $criteria,
             'selectionLabel' => $this->selectionLabel ? Craft::t('site', $this->selectionLabel) : $adapter->defaultSelectionLabel(),
             'maxRelations' => $this->maxRelations,
-            'viewModeSettings' => $this->_viewModeSettings($inline ? self::VIEW_MODE_LIST_INLINE : $this->viewMode),
+            'viewMode' => $inline ? BaseRelationField::VIEW_MODE_LIST_INLINE : $this->viewMode,
+            'readOnly' => $this->readOnly,
+            'condition' => $condition,
+            'referenceElement' => $element,
+            'disabledElementIds' => $disabledElementIds,
+            'searchCriteria' => $searchCriteria,
         ]);
     }
 
@@ -722,92 +881,89 @@ class ManyToManyField extends Field implements EagerLoadingFieldInterface, Previ
 
     private function _createDraftAuthorization(ElementInterface $draft, array $ids, int $actorId): string
     {
-        $claims = $this->_draftAuthorizationClaims($draft, $ids, $actorId);
-        $token = base64_encode(Craft::$app->getSecurity()->hashData(Json::encode($claims)));
+        $authorization = DraftAuthorization::create($this, $draft, $ids, $actorId);
 
         $this->_storedAuthorizations ??= new WeakMap();
-        $this->_storedAuthorizations[$draft] = $claims + ['token' => $token];
+        $this->_storedAuthorizations[$draft] = $authorization;
 
-        return $token;
+        return $authorization['token'];
     }
 
-    private function _validateDraftAuthorization(ElementInterface $draft, array $ids, string $token): ?array
+    /**
+     * Whether a value on a canonical element was set in code (with `setFieldValue()`), rather than loaded from
+     * the database, eager-loaded or posted from the control panel. Only those values are written to the sources.
+     */
+    private function _acceptsProgrammaticValue(ElementInterface $element, array $value): bool
     {
-        try {
-            $signedData = base64_decode($token, true);
-
-            if ($signedData === false) {
-                return null;
-            }
-
-            $data = Craft::$app->getSecurity()->validateData($signedData);
-
-            if ($data === false) {
-                return null;
-            }
-
-            $claims = Json::decode($data);
-
-            if (!is_array($claims) || !is_int($claims['actorId'] ?? null)) {
-                return null;
-            }
-
-            $expectedClaims = $this->_draftAuthorizationClaims($draft, $ids, $claims['actorId']);
-
-            if ($claims !== $expectedClaims) {
-                return null;
-            }
-
-            return $claims + ['token' => $token];
-        } catch (Throwable) {
-            return null;
+        if (
+            self::isWorkingCopy($element) ||
+            $element->getIsRevision() ||
+            $element->propagating ||
+            $element->resaving ||
+            $element->duplicateOf !== null ||
+            !$element->isFieldDirty($this->handle) ||
+            $element->isFieldDirty(self::DIRTY_PROBE_HANDLE)
+        ) {
+            return false;
         }
+
+        // Posted values and signed draft selections have their own normalization.
+        return !array_key_exists('add', $value) && !array_key_exists('delete', $value) && !array_key_exists('ids', $value);
     }
 
-    private function _draftAuthorizationClaims(ElementInterface $draft, array $ids, int $actorId): array
+    private function _normalizeProgrammaticValue(array $value, ElementInterface $element): array
     {
-        return [
-            'purpose' => self::AUTHORIZATION_PURPOSE,
-            'version' => self::AUTHORIZATION_VERSION,
-            'actorId' => $actorId,
-            'draftUid' => $draft->uid,
-            'siteId' => $draft->siteId,
-            'field' => $this->getAuthorizationIdentity(),
-            'config' => hash('sha256', Json::encode([
-                'sourceElementType' => $this->sourceElementType,
-                'sourceType' => $this->source['type'] ?? null,
-                'sourceValue' => $this->source['value'] ?? null,
-                'singleField' => $this->singleField,
-                'entryTypes' => array_values($this->entryTypes),
-                'maxRelations' => $this->maxRelations,
-            ])),
+        $valid = true;
+        $ids = $this->normalizeSourceIds(array_map(
+            fn(mixed $item) => $item instanceof ElementInterface ? $item->id : $item,
+            $value,
+        ), $valid);
+
+        $sourceValue = $this->source['value'] ?? null;
+        $adapter = $this->getSourceAdapter();
+        $elements = $adapter && $sourceValue && $adapter->sourceExists($sourceValue)
+            ? $adapter->findElements($ids, $element, $sourceValue)
+            : [];
+
+        $this->_programmaticSelections ??= new WeakMap();
+        $this->_programmaticSelections[$element] = [
             'ids' => $ids,
+            'valid' => $valid && count($elements) === count($ids),
         ];
+
+        return $elements;
     }
 
-    private function _viewModeSettings(string $viewMode): array
+    private function _isUpdatingFromWorkingCopy(ElementInterface $element): bool
     {
-        if (version_compare(Craft::$app->getVersion(), '5.9.0', '>=')) {
-            return ['viewMode' => $viewMode];
-        }
+        $workingCopy = $element->duplicateOf;
 
-        // Before Craft 5.9, the element select input only knew `list` and `cards`, with separate flags
-        // for inline chips and the card grid. Passing both flags keeps each stored view mode intact.
-        $isCards = in_array($viewMode, [self::VIEW_MODE_CARDS, self::VIEW_MODE_CARDS_GRID], true);
-        $showInGrid = $viewMode === self::VIEW_MODE_CARDS_GRID;
-
-        return [
-            'viewMode' => $isCards ? self::VIEW_MODE_CARDS : self::VIEW_MODE_LIST,
-            'inline' => $viewMode === self::VIEW_MODE_LIST_INLINE,
-            'showInGrid' => $showInGrid,
-            'showCardsInGrid' => $showInGrid,
-        ];
+        return $workingCopy !== null &&
+            self::isWorkingCopy($workingCopy) &&
+            $element->updatingFromDerivative &&
+            $element->id !== null &&
+            $workingCopy->getCanonicalId() === $element->id;
     }
 
     private function _selectionIsValid(ElementInterface $element, array $selection): bool
     {
         if (!$selection['valid']) {
             $element->addError($this->handle, Craft::t('manytomany', 'One or more selected elements are invalid.'));
+
+            return false;
+        }
+
+        // An empty selection is left to the field's Required setting.
+        if ($this->minRelations !== null && $selection['ids'] && count($selection['ids']) < $this->minRelations) {
+            $element->addError($this->handle, Craft::t('manytomany', 'Select at least {limit, number} {limit, plural, one{element} other{elements}}.', [
+                'limit' => $this->minRelations,
+            ]));
+
+            return false;
+        }
+
+        if (!$this->allowSelfRelations && $element->id && in_array($element->getCanonicalId(), $selection['ids'], true)) {
+            $element->addError($this->handle, Craft::t('manytomany', 'An element can’t be related to itself.'));
 
             return false;
         }
@@ -821,6 +977,24 @@ class ManyToManyField extends Field implements EagerLoadingFieldInterface, Previ
         }
 
         return true;
+    }
+
+    private function _sortElements(array $elements): array
+    {
+        if ($this->sortBy === self::SORT_DEFAULT || count($elements) < 2) {
+            return $elements;
+        }
+
+        usort($elements, function(ElementInterface $a, ElementInterface $b) {
+            return match ($this->sortBy) {
+                self::SORT_TITLE => strnatcasecmp((string)$a->title, (string)$b->title),
+                self::SORT_NEWEST => ($b->dateCreated?->getTimestamp() ?? 0) <=> ($a->dateCreated?->getTimestamp() ?? 0),
+                self::SORT_OLDEST => ($a->dateCreated?->getTimestamp() ?? 0) <=> ($b->dateCreated?->getTimestamp() ?? 0),
+                default => 0,
+            } ?: $a->id <=> $b->id;
+        });
+
+        return $elements;
     }
 
     private function _viewableElements(mixed $value): array
@@ -849,7 +1023,7 @@ class ManyToManyField extends Field implements EagerLoadingFieldInterface, Previ
 
     private function _hiddenExistingElements(ElementInterface $element, RelationSourceInterface $adapter, string $sourceValue): array
     {
-        if ($element->getIsDraft() || $element->getIsRevision()) {
+        if (self::isWorkingCopy($element) || $element->getIsRevision()) {
             $value = $element->getFieldValue($this->handle);
             $value = $value instanceof ElementCollection ? $value->all() : $value;
             $existingElements = is_array($value) ? $value : [];
@@ -871,7 +1045,11 @@ class ManyToManyField extends Field implements EagerLoadingFieldInterface, Previ
         ));
     }
 
-    private function _normalizeSourceIds(mixed $values, ?bool &$valid = null): array
+    /**
+     * Positive integer IDs from a submitted or programmatic value, without duplicates. `$valid` is false when any
+     * value wasn't a positive integer.
+     */
+    public function normalizeSourceIds(mixed $values, ?bool &$valid = null): array
     {
         $valid = true;
         $sourceIds = [];

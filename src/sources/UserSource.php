@@ -1,6 +1,8 @@
 <?php
 namespace verbb\manytomany\sources;
 
+use verbb\manytomany\base\RelationSource;
+
 use Craft;
 use craft\db\Query;
 use craft\db\Table;
@@ -11,7 +13,7 @@ use craft\gql\interfaces\elements\User as UserInterface;
 use craft\gql\resolvers\elements\User as UserResolver;
 use craft\helpers\Gql;
 
-class UserSource extends AbstractRelationSource
+class UserSource extends RelationSource
 {
     public function elementType(): string
     {

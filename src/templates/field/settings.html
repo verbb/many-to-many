@@ -113,6 +113,16 @@
 }) }}
 
 {{ forms.textField({
+    label: 'Min Relations' | t('app'),
+    instructions: 'The minimum number of elements that may be selected, when any are.' | t('manytomany'),
+    id: 'min-relations',
+    name: 'minRelations',
+    value: field.minRelations,
+    size: 2,
+    errors: field.getErrors('minRelations'),
+}) }}
+
+{{ forms.textField({
     label: 'Max Relations' | t('app'),
     instructions: 'The maximum number of elements that may be selected.' | t('manytomany'),
     id: 'max-relations',
@@ -130,4 +140,44 @@
     options: viewModes,
     value: field.viewMode,
     errors: field.getErrors('viewMode'),
+}) }}
+
+{{ forms.selectField({
+    label: 'Sort Related Elements' | t('manytomany'),
+    instructions: 'Choose the order related elements are shown and returned in. The order on the associated field isn’t affected.' | t('manytomany'),
+    id: 'sort-by',
+    name: 'sortBy',
+    options: sortOptions,
+    value: field.sortBy,
+    errors: field.getErrors('sortBy'),
+}) }}
+
+{% if selectionConditionHtml %}
+    {{ forms.field({
+        label: 'Selectable Elements' | t('manytomany'),
+        instructions: 'Only allow elements to be selected if they match the following rules. Save the field after changing the linked element type to update the available rules.' | t('manytomany'),
+    }, selectionConditionHtml) }}
+{% endif %}
+
+{{ forms.lightswitchField({
+    label: 'Show the search input' | t('app'),
+    id: 'show-search-input',
+    name: 'showSearchInput',
+    on: field.showSearchInput,
+}) }}
+
+{{ forms.lightswitchField({
+    label: 'Allow self relations' | t('app'),
+    instructions: 'Whether an element can be related to itself, when the linked elements are the same type.' | t('manytomany'),
+    id: 'allow-self-relations',
+    name: 'allowSelfRelations',
+    on: field.allowSelfRelations,
+}) }}
+
+{{ forms.lightswitchField({
+    label: 'Read-only' | t('manytomany'),
+    instructions: 'Show the related elements without letting authors change them here. Changes can still be made from the associated field.' | t('manytomany'),
+    id: 'read-only',
+    name: 'readOnly',
+    on: field.readOnly,
 }) }}

@@ -1,6 +1,8 @@
 <?php
 namespace verbb\manytomany\sources;
 
+use verbb\manytomany\base\RelationSource;
+
 use Craft;
 use craft\db\Query;
 use craft\db\Table;
@@ -11,7 +13,7 @@ use craft\gql\interfaces\elements\Asset as AssetInterface;
 use craft\gql\resolvers\elements\Asset as AssetResolver;
 use craft\helpers\Gql;
 
-class AssetSource extends AbstractRelationSource
+class AssetSource extends RelationSource
 {
     public function elementType(): string
     {
@@ -72,7 +74,18 @@ class AssetSource extends AbstractRelationSource
 
         $volume = Craft::$app->getVolumes()->getVolumeByUid($sourceValue);
 
-        return $volume ? ['volumeId' => [$volume->id]] : null;
+        if (!$volume) {
+            return null;
+        }
+
+        $conditions = ['volumeId' => [$volume->id]];
+
+        // Limit authenticated queries to elements the user can view, matching Craft's own field.
+        if (method_exists(Gql::class, 'getSchemaUser') && Gql::getSchemaUser()) {
+            $conditions['editable'] = true;
+        }
+
+        return $conditions;
     }
 
     public function gqlInterface(): string

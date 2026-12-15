@@ -4,14 +4,48 @@
         "collapsable": false,
         "children": [
             "get-started/installation-setup",
-            "get-started/requirements"
+            "get-started/creating-your-first-relationship",
+            "get-started/requirements",
+            "get-started/privacy-data"
         ]
     },
     {
         "title": "Feature Tour",
         "collapsable": false,
         "children": [
-            "feature-tour/usage"
+            "feature-tour/many-to-many-fields",
+            "feature-tour/supported-element-types",
+            "feature-tour/drafts-revisions"
+        ]
+    },
+    {
+        "title": "Template Guides",
+        "collapsable": false,
+        "children": [
+            "template-guides/displaying-related-elements"
+        ]
+    },
+    {
+        "title": "Developers",
+        "collapsable": false,
+        "children": [
+            "developers/events",
+            "developers/custom-relation-sources",
+            "developers/setting-relationships-in-code"
+        ]
+    },
+    {
+        "title": "GraphQL",
+        "collapsable": false,
+        "children": [
+            "graphql/queries"
+        ]
+    },
+    {
+        "title": "Troubleshooting",
+        "collapsable": false,
+        "children": [
+            "troubleshooting"
         ]
     }
 ]

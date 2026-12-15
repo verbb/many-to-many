@@ -1,6 +1,8 @@
 <?php
 namespace verbb\manytomany\sources;
 
+use verbb\manytomany\base\RelationSource;
+
 use Craft;
 use craft\db\Query;
 use craft\db\Table;
@@ -11,7 +13,7 @@ use craft\gql\interfaces\elements\Entry as EntryInterface;
 use craft\gql\resolvers\elements\Entry as EntryResolver;
 use craft\helpers\Gql;
 
-class EntrySource extends AbstractRelationSource
+class EntrySource extends RelationSource
 {
     public function elementType(): string
     {
@@ -74,7 +76,18 @@ class EntrySource extends AbstractRelationSource
 
         $section = Craft::$app->getEntries()->getSectionByUid($sourceValue);
 
-        return $section ? ['sectionId' => [$section->id]] : null;
+        if (!$section) {
+            return null;
+        }
+
+        $conditions = ['sectionId' => [$section->id]];
+
+        // Limit authenticated queries to elements the user can view, matching Craft's own field.
+        if (method_exists(Gql::class, 'getSchemaUser') && Gql::getSchemaUser()) {
+            $conditions['editable'] = true;
+        }
+
+        return $conditions;
     }
 
     public function gqlInterface(): string

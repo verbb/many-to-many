@@ -15,7 +15,15 @@
         elements: value,
         limit: maxRelations,
         sortable: false,
-    }|merge(viewModeSettings)) }}
+        viewMode: viewMode,
+        condition: condition,
+        referenceElement: referenceElement,
+        disabledElementIds: disabledElementIds,
+        searchCriteria: searchCriteria,
+        disabled: readOnly,
+        allowAdd: not readOnly,
+        allowRemove: not readOnly,
+    }) }}
 </div>
 
 {% set jsSettings = {

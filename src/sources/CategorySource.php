@@ -1,6 +1,8 @@
 <?php
 namespace verbb\manytomany\sources;
 
+use verbb\manytomany\base\RelationSource;
+
 use Craft;
 use craft\db\Query;
 use craft\db\Table;
@@ -11,7 +13,7 @@ use craft\gql\interfaces\elements\Category as CategoryInterface;
 use craft\gql\resolvers\elements\Category as CategoryResolver;
 use craft\helpers\Gql;
 
-class CategorySource extends AbstractRelationSource
+class CategorySource extends RelationSource
 {
     public function elementType(): string
     {

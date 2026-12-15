@@ -2,8 +2,39 @@
 
 ## Unreleased
 
+### Added
+- Added support for Commerce products ([#16](https://github.com/verbb/many-to-many/issues/16)).
+- Added support for Verbb Events events ([#29](https://github.com/verbb/many-to-many/issues/29)).
+- Added a Read-only setting, to show related elements without letting authors change them from the Many to Many field.
+- Added a Min Relations setting.
+- Added a Selectable Elements setting, to limit which elements can be related using Craft’s condition builder.
+- Added a Sort Related Elements setting, to show related elements by title, newest or oldest.
+- Added Show the search input and Allow self relations settings, to match Craft’s relation fields.
+- Added the ability to sort element indexes by a Many to Many field, using the number of related elements.
+- Added `ManyToMany::$plugin->getRelations()->setRelatedElements()` for setting a Many to Many relationship in code.
+- Added `Relations::EVENT_BEFORE_SAVE_RELATIONSHIP` and `Relations::EVENT_AFTER_SAVE_RELATIONSHIP` events, including the ability to reject a change.
+- Added `RelationSources::EVENT_REGISTER_RELATION_SOURCE_TYPES` so plugins can add support for other element types.
+
+### Changed
+- Many to Many now requires Craft 5.9 or later.
+- Rewrote the documentation, with new pages covering setup, supported element types, drafts, templating, GraphQL, events, custom relation sources and setting relationships in code.
+- Setting a Many to Many field’s value in code (for example with `setFieldValue()`) and saving the element now updates the relationship. Previously the value was ignored. Permissions are checked for the signed-in user, and console requests without one are trusted.
+- New relations added from the Many to Many side now follow the associated field’s Default Placement setting.
+- Relations added from the Many to Many side now respect the associated field’s Max Relations setting.
+- When a related element can’t be saved, the error now appears on the Many to Many field instead of the related element.
+- Changes made from the Many to Many side now respect the visibility and editable conditions set for people on the associated field in its field layout. If you hide or lock that field for some people and expect them to manage the relationship from the Many to Many side instead, they’ll now see a permission error. Conditions based on the element are still ignored.
+
 ### Fixed
+- Fixed a low-severity improper authorization vulnerability.
+- Fixed a low-severity information disclosure vulnerability.
+- Fixed Many to Many changes made to nested entries while editing their owner’s draft being lost when the draft was applied.
 - Fixed a fatal error on Craft 5.0–5.8 caused by the view mode setting added in 4.0.8.
+
+### Deprecated
+- Deprecated `verbb\manytomany\services\Service`. Use `verbb\manytomany\services\Relations` through `ManyToMany::$plugin->getRelations()` instead.
+- Deprecated `ManyToMany::$plugin->getService()`. Use `getRelations()` instead.
+- Deprecated `verbb\manytomany\sources\RelationSources`. Use `ManyToMany::$plugin->getRelationSources()` instead.
+- Deprecated `verbb\manytomany\sources\RelationSourceInterface` and `verbb\manytomany\sources\AbstractRelationSource`. Use `verbb\manytomany\base\RelationSourceInterface` and `verbb\manytomany\base\RelationSource` instead.
 
 ## 4.0.9 - 2026-10-22
 
