@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 4.1.0 - 2026-12-19
 
 ### Added
 - Added support for Commerce products ([#16](https://github.com/verbb/many-to-many/issues/16)).
