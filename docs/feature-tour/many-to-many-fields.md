@@ -46,7 +46,7 @@ The associated field's conditions in its field layout count too. If the field is
 
 Elements an editor can't view are hidden from them in the field, and saving the field leaves those relationships untouched. An editor who can only see their own recipes can manage those without removing anyone else's.
 
-If any selected element can't be changed, the whole save is rejected rather than saving part of the change. When a related element fails its own validation as it's saved, such as a required field that's empty, the error on the field names that element so the editor can fix it and try again.
+If any selected element can't be changed, the whole save is rejected rather than saving part of the change. When a related element fails its own validation as it's saved, such as a number field that's above its maximum, the error on the field names that element so the editor can fix it and try again. An empty required field on a related element doesn't stop the save.
 
 ## Element Indexes
 

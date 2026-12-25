@@ -24,4 +24,4 @@ A Many to Many field with the handle `events` can't be used as a query parameter
 
 ## Applying a Draft Fails With a Permission Error
 
-When a draft is applied, Many to Many checks the permissions of the person who chose the selection on the draft. If that person has since lost access to the related elements, or their account has been suspended, the draft can't be applied. Ask someone with access to open the draft, save it, and then apply it.
+When a draft is applied, Many to Many checks the permissions of the person who chose the selection on the draft. If that person has since lost access to the related elements, or their account has been suspended, the draft can't be applied. Ask someone with access to open the draft, change the field's selection, save the draft, then change the selection back and save again. The draft can then be applied. Saving the draft without touching the field isn't enough, because Craft only submits the fields that have changed.

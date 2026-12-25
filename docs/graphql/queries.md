@@ -1,6 +1,6 @@
 # Queries
 
-Many to Many fields are available through Craft's own GraphQL queries. There's no separate query to enable. Include the field's section or group, its entry type and the linked source in your GraphQL schema, and the field appears on the element's GraphQL type like any relation field.
+Many to Many fields are available through Craft's own GraphQL queries. There's no separate query to enable. Include the field's section or group and the linked source in your GraphQL schema, and the field appears on the element's GraphQL type like any relation field.
 
 ## Query a Many to Many Field
 
