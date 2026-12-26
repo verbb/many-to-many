@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased
+
+### Fixed
+- Fixed relations being lost when they’re chosen in a new Matrix entry and the entry it’s in already exists. They’re now only added once that entry’s draft is applied. In drafts saved before this update, choose the relations again.
+
 ## 4.1.0 - 2026-12-19
 
 ### Added

@@ -142,7 +142,8 @@ class Relations extends Component
             return null;
         }
 
-        $currentElements = $this->_indexElements($adapter->findRelatedElements(
+        // Relations saved for a nested element that was added to a draft don't carry over to the one made from it
+        $currentElements = ManyToManyField::isNewInDraft($element) ? [] : $this->_indexElements($adapter->findRelatedElements(
             $relationshipOwner,
             $sourceValue,
             $associatedField->id,

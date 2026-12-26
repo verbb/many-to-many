@@ -9,6 +9,7 @@ use Craft;
 use craft\base\EagerLoadingFieldInterface;
 use craft\base\ElementInterface;
 use craft\base\Field;
+use craft\base\NestedElementInterface;
 use craft\base\PreviewableFieldInterface;
 use craft\base\SortableFieldInterface;
 use craft\db\Table;
@@ -80,12 +81,29 @@ class ManyToManyField extends Field implements EagerLoadingFieldInterface, Previ
 
     /**
      * Whether an element is a working copy whose selection is stored until it's applied, rather than written to
-     * the source elements straight away. That covers drafts (including unpublished ones) and the derivative copies
-     * Craft makes of nested elements while their owner is a draft.
+     * the source elements straight away. That covers drafts (including unpublished ones), the derivative copies
+     * Craft makes of nested elements while their owner is a draft, and nested elements added to a draft.
      */
     public static function isWorkingCopy(ElementInterface $element): bool
     {
-        return $element->getIsDraft() || ($element->getIsDerivative() && !$element->getIsRevision());
+        return $element->getIsDraft() || ($element->getIsDerivative() && !$element->getIsRevision()) || self::isNewInDraft($element);
+    }
+
+    /**
+     * Whether a nested element was added to a draft of an existing element, such as a new Matrix entry. Craft copies it
+     * to a new element when the draft is applied, so relations saved for this one would be left behind.
+     *
+     * An unpublished draft keeps its nested elements when it's published, so theirs aren't included.
+     */
+    public static function isNewInDraft(ElementInterface $element): bool
+    {
+        if (!$element instanceof NestedElementInterface || $element->getIsDraft() || $element->getIsDerivative()) {
+            return false;
+        }
+
+        $owner = $element->getPrimaryOwner();
+
+        return $owner && !$owner->getIsRevision() && ($owner->getIsDerivative() || self::isNewInDraft($owner));
     }
 
     public static function queryCondition(
@@ -360,6 +378,13 @@ class ManyToManyField extends Field implements EagerLoadingFieldInterface, Previ
         if (self::isWorkingCopy($element)) {
             $selection = $this->_submittedSelections[$element] ?? null;
 
+            if ($selection === null && $element->duplicateOf && self::isNewInDraft($element) && !$this->_isCopiedWithOwner($element)) {
+                // Relations aren't copied when someone duplicates an element, and an unsigned one couldn't be applied
+                $element->setFieldValue($this->handle, []);
+
+                return true;
+            }
+
             if ($selection === null) {
                 return true;
             }
@@ -371,6 +396,9 @@ class ManyToManyField extends Field implements EagerLoadingFieldInterface, Previ
             if (is_string($selection['authorization'] ?? null)) {
                 return true;
             }
+
+            // The signature is for this element, which might not have been saved yet
+            $element->uid ??= StringHelper::UUID();
 
             $user = Craft::$app->getUser()->getIdentity();
             $changes = ManyToMany::$plugin->getRelations()->prepareRelationshipChanges($this, $element, $selection['ids'], $user);
@@ -409,7 +437,23 @@ class ManyToManyField extends Field implements EagerLoadingFieldInterface, Previ
             $draftChanges = $service->getDraftApplicationChanges($this, $element);
         }
 
-        if ($draftChanges !== null && $element->duplicateOf && !$this->_isUpdatingFromWorkingCopy($element)) {
+        $isAppliedFromDraft = $this->_isAppliedFromDraft($element);
+
+        if (
+            $draftChanges === null &&
+            $isAppliedFromDraft &&
+            $this->serializeValue($element->duplicateOf->getFieldValue($this->handle), $element->duplicateOf)
+        ) {
+            if (!$this->prepareDraftApplication($element->duplicateOf)) {
+                $element->addErrors([$this->handle => $element->duplicateOf->getErrors($this->handle)]);
+
+                return false;
+            }
+
+            $draftChanges = $service->getDraftApplicationChanges($this, $element);
+        }
+
+        if ($draftChanges !== null && $element->duplicateOf && !$isAppliedFromDraft && !$this->_isUpdatingFromWorkingCopy($element)) {
             $draftChanges = null;
         }
 
@@ -943,6 +987,35 @@ class ManyToManyField extends Field implements EagerLoadingFieldInterface, Previ
             $element->updatingFromDerivative &&
             $element->id !== null &&
             $workingCopy->getCanonicalId() === $element->id;
+    }
+
+    /**
+     * Whether an element is the one Craft makes from a nested element that was added to a draft, now that the draft is
+     * being applied. Duplicating someone's draft into a new element doesn't count, so it can't apply their selection.
+     */
+    private function _isAppliedFromDraft(ElementInterface $element): bool
+    {
+        if (!$element->duplicateOf || !self::isNewInDraft($element->duplicateOf) || !$this->_isCopiedWithOwner($element)) {
+            return false;
+        }
+
+        $owner = $element->getPrimaryOwner();
+
+        return $this->_isUpdatingFromWorkingCopy($owner) || $this->_isAppliedFromDraft($owner);
+    }
+
+    /**
+     * Whether a nested element is being copied because its owner is.
+     */
+    private function _isCopiedWithOwner(ElementInterface $element): bool
+    {
+        if (!$element instanceof NestedElementInterface || !$element->duplicateOf instanceof NestedElementInterface) {
+            return false;
+        }
+
+        $copiedOwnerId = $element->getPrimaryOwner()?->duplicateOf?->id;
+
+        return $copiedOwnerId !== null && $copiedOwnerId === $element->duplicateOf->getPrimaryOwnerId();
     }
 
     private function _selectionIsValid(ElementInterface $element, array $selection): bool

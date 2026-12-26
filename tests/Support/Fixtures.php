@@ -1,7 +1,6 @@
 <?php
 
 declare(strict_types=1);
-
 namespace Tests\Support;
 
 use Craft;
@@ -158,7 +157,16 @@ class Fixtures
             'propagationMethod' => \craft\enums\PropagationMethod::All,
         ]));
         $pageType = self::_entryType('Page', 'page');
-        self::_setEntryTypeFields($pageType, [$blocksField]);
+        // Groups nest them one level deeper.
+        $groupType = self::_entryType('Group', 'group');
+        self::_setEntryTypeFields($groupType, [$blocksField]);
+        $groupsField = self::_saveField(new \craft\fields\Matrix([
+            'name' => 'Groups',
+            'handle' => 'groups',
+            'entryTypes' => [$groupType],
+            'propagationMethod' => \craft\enums\PropagationMethod::All,
+        ]));
+        self::_setEntryTypeFields($pageType, [$blocksField, $groupsField]);
         self::_section('Pages', 'pages', [$pageType], $siteIds);
         self::_editor($products);
 
