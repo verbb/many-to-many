@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+### Changed
+- Updated the frontend build toolchain to Vite 8.3.8.
+
 ### Fixed
 - Fixed relations being lost when they’re chosen in a new Matrix entry and the entry it’s in already exists. They’re now only added once that entry’s draft is applied. In drafts saved before this update, choose the relations again.
 
