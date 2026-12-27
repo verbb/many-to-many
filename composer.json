@@ -2,7 +2,7 @@
     "name": "verbb/many-to-many",
     "description": "A Craft CMS field for managing element relationships from either side.",
     "type": "craft-plugin",
-    "version": "4.1.0",
+    "version": "4.1.1",
     "keywords": [
         "craft",
         "cms",
